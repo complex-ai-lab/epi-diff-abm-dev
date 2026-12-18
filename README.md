@@ -521,8 +521,7 @@ That variant is `config.yaml` with no waning (`IMMUNITY_WANING_MODE: none`) and 
 
 `scripts/income_cost.py` prices the work lost in a finished run, for any CF type (built-in, custom CF 99, a
 `CF_START_DAY` run), in USD per run and day. Nothing is simulated again. Needs a GPU: the work edges each
-worker lost are rebuilt from the engine's own random numbers (the original formula is
-`plans/C_direct_Daily_Closure_Cost.md` in COVID-ABM; same numbers to machine precision there).
+worker lost are rebuilt from the engine's own random numbers.
 
 ```
 C_sick    = sum_s y_s N_s u_s(t)                          u_s: share of sector s off sick (0.649 x infectious share)
