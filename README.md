@@ -414,6 +414,7 @@ The networks are compressed edge lists, readable with `np.load(path)["edges"]` (
 | `seirv_check.py` | SEIRV model from a `seir_rates_daily.csv`, compared with the ABM, plus plots (section 10) |
 | `export_reference.py` | copies a run into the `reference_results` format (run.sh calls it; section 10) |
 | `run_counties.py`, `run_counties.sbatch` | calibrate -> run -> SEIRV check for many counties (section 10) |
+| `scripts/income_cost.py`, `scripts/income_cost_edge_check.py` | sick, closure and total income cost of a run (section 11) |
 
 The model code comes from the `preetom-dev` branch; the repo layout follows `b5a6372`. Data preparation,
 network generation and multi-county runs are on `main` / `preetom-dev`.
@@ -515,3 +516,62 @@ the SEIRV model has a lower E (and R) peak.
 
 That variant is `config.yaml` with no waning (`IMMUNITY_WANING_MODE: none`) and no vaccination
 (`WITH_VACC: false`), still the network ABM; its calibration goes to `..._True_False_False_metro_0/`.
+
+## 11. Income cost of a run
+
+`scripts/income_cost.py` prices the work lost in a finished run, for any CF type (built-in, custom CF 99, a
+`CF_START_DAY` run), in USD per run and day. Nothing is simulated again. Needs a GPU: the work edges each
+worker lost are rebuilt from the engine's own random numbers (the original formula is
+`plans/C_direct_Daily_Closure_Cost.md` in COVID-ABM; same numbers to machine precision there).
+
+```
+C_sick    = sum_s y_s N_s u_s(t)                          u_s: share of sector s off sick (0.649 x infectious share)
+C_closure = sum_s y_s (1 - g_s)(1 - u_s(t)) x worker-days lost to closed workplaces and, on school-closed days,
+            childcare (one worker in a household with a child and no non-working adult stays home)
+C_total   = C_sick + C_closure
+```
+
+y_s is BEA 2019 value added per worker-day, g_s the share of the sector's work that can be done from home
+(Dingel & Neiman 2020), N_s the county's agents in sector s. An all-open day has no closure cost.
+
+```bash
+.venv/bin/python scripts/income_cost.py --cf-dir results/01031/run                  # every CF in the folder
+.venv/bin/python scripts/income_cost.py --cf-dir results/01031/run/my_cf            # a custom CF 99 folder
+.venv/bin/python scripts/income_cost.py --cf-dir DIR --cf 7,4 --fips 01031          # chosen CFs
+.venv/bin/python scripts/income_cost.py --cf-dir DIR --cf 99 --cf-spec counterfactuals/my_cf.yaml
+.venv/bin/python scripts/income_cost.py --cf-dir DIR --cf 4 --cf-start-day 60
+```
+
+Options: `--scored-days N` costs the first N days after the burn-in (default: every simulated day after it),
+`--no-childcare`, `--networks-dir`, `--seed`, `--out` (default `<cf-dir>/income_cost/`). FIPS, seed, E→I / I→R
+times and the networks folder come from `<cf-dir>/config_used.yaml` when it is there.
+
+**Input**
+
+| file | used for |
+|---|---|
+| `<cf-dir>/counterfactual_data<k>_age_incidence_raw.csv` | new infections per age group, day and run -> sick share (required) |
+| `<cf-dir>/counterfactual_interventions.csv` | CF 99: school and work levers of each day (else `--cf-spec`) |
+| `<cf-dir>/config_used.yaml` | FIPS, `SEED`, `EXPOSED_TO_INFECTED_TIME`, `INFECTED_TO_RECOVERED_TIME`, `NETWORKS_DIR` (optional) |
+| `populations/pop<FIPS>/intervention.csv`, `burnin_days.txt` | factual levers; first scored day |
+| `data/population_data/*/<FIPS>_population.csv` | age, sector and household of each agent |
+| `<networks>/<FIPS>/mobility_networks/occnets/<day>.npz` | work networks |
+| `data/econ/other_split_c24030.csv` | ACS C24030 split of OTHER into other services / public administration (226 counties; the average of those for a county not in it) |
+
+Built-in CF levers are read from `logic_map` in `transition.py`, so they follow the engine.
+
+**Output** (`<cf-dir>/income_cost/`)
+
+| file | contents |
+|---|---|
+| `cost_runs_cf<k>.csv` | `run, C_sick, C_closure, C_total, Y, N, n_days` (USD over the scored days; `Y` = the county's normal output over them) |
+| `cost_summary_cf<k>.csv` | mean, sd, 2.5% and 97.5% over runs of each cost, in `usd`, `usd_per_resident` and `days_of_output` |
+| `cost_daily_cf<k>.csv` | `run, t, date, school_closed, work_ess_closed, work_noness_closed, C_sick, C_closure, C_total` |
+| `cost_meta_cf<k>.json` | every input and setting used |
+
+`scripts/income_cost_edge_check.py` checks the edge rebuild against the engine (one iteration of a CF 99 that
+goes through every work state, plus CF 4 and 19; prints PASS / FAIL):
+
+```bash
+CONFIG=reference_results_simple/01031/config_01031.yaml FIPS=01031 .venv/bin/python scripts/income_cost_edge_check.py
+```
